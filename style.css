@@ -153,13 +153,6 @@ input,select,textarea {
     gap:6px
 }
 .grid.ms {
-.ball.hit {
-    background:var(--warn)
-}
-.ball.dim {
-    background:#475569;
-    color:#cbd5e1
-}
     grid-template-columns:repeat(10,1fr)
 }
 .cell {
@@ -296,13 +289,6 @@ input,select,textarea {
 .brand-txt .sub {
     margin:0
 }
-#Alerta-demora{
-    padding-top:0;
-    color: red;
-    font-weight: bold;
-
-}
-
 @media(max-width:480px) {
     .brand {
         flex-wrap:wrap;

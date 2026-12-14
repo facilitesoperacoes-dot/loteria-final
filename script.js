@@ -327,13 +327,33 @@ function wheel(m,k,p,q,cap){
   const un=new Uint32Array(W);for(let j=0;j<U.length;j++)un[j>>5]|=1<<(j&31);
   let left=U.length;const pick=[],prog=[];
   while(left>0&&pick.length<cap){
-    let bi=-1,bv=0;
-    for(let i=0;i<Cn.length;i++){let s=0;const b=cov[i];for(let w=0;w<W;w++)s+=pc((b[w]&un[w])>>>0);if(s>bv||(s===bv&&s>0&&Math.random()<.3)){bv=s;bi=i}}
+    let bi=-1,bv=0,empates=0;
+    for(let i=0;i<Cn.length;i++){let s=0;const b=cov[i];for(let w=0;w<W;w++)s+=pc((b[w]&un[w])>>>0);if(s>bv){bv=s;bi=i;empates=1}else if(s===bv&&s>0&&Math.random()*++empates<1)bi=i}
     if(bi<0)break;
     for(let w=0;w<W;w++)un[w]=(un[w]&~cov[bi][w])>>>0;
     left-=bv;pick.push(Cn[bi]);prog.push(1-left/U.length);
   }
   return {pick,prog,exato,total:U.length,full:left===0};
+}
+// O fechamento pode precisar de menos jogos do que a pessoa pediu: completa até a quantidade pedida,
+// sem repetir e escolhendo, entre vários sorteados, o que menos se parece com os já gerados.
+function completar(jogos,base,min,max,n,qtd){
+  const lista=[...jogos],vistos=new Set(lista.map(j=>j.join()));
+  const todas=Array.from({length:max-min+1},(_,i)=>i+min);
+  while(lista.length<qtd){
+    let melhor=null,menor=Infinity;
+    for(let t=0,validos=0;t<600&&validos<40;t++){
+      // Se a base não tiver combinações suficientes, sorteia entre todos os números.
+      const origem=t<300?base:todas,c=sortear(0,origem.length-1,n,null).map(i=>origem[i]).sort((a,b)=>a-b);
+      if(vistos.has(c.join()))continue;
+      validos++;
+      const nota=lista.reduce((s,j)=>s+c.filter(x=>j.includes(x)).length**2,0);
+      if(nota<menor){menor=nota;melhor=c}
+    }
+    if(!melhor)break;
+    lista.push(melhor);vistos.add(melhor.join());
+  }
+  return lista;
 }
 // Simulação de Monte Carlo: chance de algum jogo ter >= q acertos, fechamento x jogos aleatórios do mesmo custo.
 function mc(tk,min,max,n,q,S){
@@ -371,15 +391,17 @@ async function gerar(){
       etapa(4);await tick();
       const m=+$('mBase').value,p=+$('pPrem').value,q=+$('qGar').value;
       if(q>p||p>n||m<n||m>22){$('relProg').innerHTML='<p class="status err">Parâmetros inválidos: a garantia (q) não pode passar da premissa (p).</p>';return}
-      const pool=ordem(SIM?SIM.w:freq,min,max).slice(0,m).sort((x,y)=>x-y);
+      // A base é sorteada a cada geração, com um leve peso para os números mais bem pontuados.
+      const pool=sortear(min,max,m,SIM?SIM.w:freq);
       const Wh=wheel(m,n,p,q,500),mostrar=Wh.pick.slice(0,qtd);
-      const jogos=mostrar.map(mk=>pool.filter((_,i)=>(mk>>i)&1));
+      const doFechamento=mostrar.map(mk=>pool.filter((_,i)=>(mk>>i)&1));
+      const jogos=completar(doFechamento,pool,min,max,n,qtd),extras=jogos.length-doFechamento.length;
       const cobr=Wh.prog[mostrar.length-1]||0;
       let pp=0;for(let j=p;j<=n;j++)pp+=(n-j>N-m?0:comb(m,j)*comb(N-m,n-j))/tot;
-      const S=30000,[a,b]=mc(jogos,min,max,n,q,S),sa=Math.sqrt(a*(1-a)/S),sb=Math.sqrt(b*(1-b)/S),ruido=Math.abs(a-b)<2*Math.sqrt(sa*sa+sb*sb);
-      h=pcTxt(mostrar.length)+'<p class="status"><b>Fechamento.</b> Base de '+m+' números (maior pontuação do conjunto de modelos): <b>'+pool.map(pad).join(' ')+'</b>. Garantia: se '+p+' das '+n+' dezenas sorteadas estiverem na base, algum jogo terá pelo menos '+q+' acertos. A premissa é rara: chance de 1 em '+fmt(1/pp)+'.</p>';
-      h+='<p class="status">'+(Wh.full?'A garantia completa exige <b>'+nj(Wh.pick.length)+'</b> ('+brl(Wh.pick.length*PRECO[jogo])+'). ':'Mesmo com '+nj(Wh.pick.length)+' a cobertura total não foi atingida. ')+'Mostrando '+nj(mostrar.length)+(mostrar.length<qtd?' (o suficiente; você aceitava até '+qtd+')':'')+': cobrem <b>'+(cobr*100).toFixed(1)+'%</b> das '+fmt(Wh.total)+' combinações da premissa'+(Wh.exato?' (verificação exaustiva: todas foram testadas).':' (amostra de 4.000 combinações; reduza a base para uma verificação exaustiva).')+'</p>';
-      h+='<p class="status"><b>Simulação de cobertura</b> ('+fmt(S)+' sorteios aleatórios): chance de algum jogo fazer pelo menos '+q+' acertos = <b>'+(a*100).toFixed(2)+'%</b> com o fechamento contra <b>'+(b*100).toFixed(2)+'%</b> com '+nj(mostrar.length)+' aleatórios do mesmo custo. '+(ruido?'A diferença está dentro do ruído estatístico.':a<b?'O fechamento ficou abaixo do aleatório: concentrar os jogos em uma base reduz a cobertura geral fora da premissa.':'O fechamento ficou acima do aleatório, por espalhar melhor os acertos entre os jogos, e não por prever números.')+'</p>';
+      const S=30000,[a,b]=mc(doFechamento,min,max,n,q,S),sa=Math.sqrt(a*(1-a)/S),sb=Math.sqrt(b*(1-b)/S),ruido=Math.abs(a-b)<2*Math.sqrt(sa*sa+sb*sb);
+      h=pcTxt(jogos.length)+'<p class="status"><b>Fechamento.</b> Base de '+m+' números (sorteada nesta geração): <b>'+pool.map(pad).join(' ')+'</b>. Garantia: se '+p+' das '+n+' dezenas sorteadas estiverem na base, algum jogo terá pelo menos '+q+' acertos. A premissa é rara: chance de 1 em '+fmt(1/pp)+'.</p>';
+      h+='<p class="status">'+(Wh.full?'A garantia completa exige <b>'+nj(Wh.pick.length)+'</b> ('+brl(Wh.pick.length*PRECO[jogo])+'). ':'Mesmo com '+nj(Wh.pick.length)+' a cobertura total não foi atingida. ')+(extras?'Os primeiros '+nj(mostrar.length)+' fazem o fechamento e os outros '+extras+' completam a quantidade pedida. O fechamento':'Mostrando '+nj(mostrar.length)+', que')+': cobre <b>'+(cobr*100).toFixed(1)+'%</b> das '+fmt(Wh.total)+' combinações da premissa'+(Wh.exato?' (verificação exaustiva: todas foram testadas).':' (amostra de 4.000 combinações; reduza a base para uma verificação exaustiva).')+'</p>';
+      h+='<p class="status"><b>Simulação de cobertura</b> ('+fmt(S)+' sorteios aleatórios): chance de algum jogo fazer pelo menos '+q+' acertos = <b>'+(a*100).toFixed(2)+'%</b> com o fechamento contra <b>'+(b*100).toFixed(2)+'%</b> com '+nj(doFechamento.length)+' aleatórios do mesmo custo. '+(ruido?'A diferença está dentro do ruído estatístico.':a<b?'O fechamento ficou abaixo do aleatório: concentrar os jogos em uma base reduz a cobertura geral fora da premissa.':'O fechamento ficou acima do aleatório, por espalhar melhor os acertos entre os jogos, e não por prever números.')+'</p>';
       h+='<p class="note">O fechamento organiza a cobertura e dá garantia só dentro da premissa acima. Ele não torna nenhum número mais provável e não garante prêmio.</p>';
       etapa(5);await tick();render(jogos,false,n,n);
     }else{etapa(5);await tick();gerarCore(SIM)}
@@ -398,7 +420,7 @@ montarFiltros=function(){
     const mo=[];for(let i=C.n+1;i<=Math.min(C.max,22);i++)mo.push('<option value="'+i+'"'+(i===MDEF[jogo]?' selected':'')+'>'+i+' números</option>');
     const qo=[];for(let i=PREMIO[jogo];i<=C.n;i++)qo.push('<option value="'+i+'">'+i+' acertos'+(i===PREMIO[jogo]?' (faixa mínima premiada)':'')+'</option>');
     h='<div class="row"><label>Método<select id="metodo" onchange="selMetodo()"><option value="fech">Fechamento por cobertura (recomendado)</option><option value="sort">Sorteio com filtros</option></select></label></div>'
-     +'<div id="parFech"><div class="row"><label>Base de números<select id="mBase">'+mo.join('')+'</select></label><label>Garantia mínima<select id="qGar" onchange="fillP()">'+qo.join('')+'</select></label></div><div class="row"><label>Premissa: sorteadas dentro da base<select id="pPrem"></select></label></div><p class="note">No fechamento cada jogo é uma aposta simples, e a quantidade de jogos acima é o limite que você quer pagar.</p></div>';
+     +'<div id="parFech"><div class="row"><label>Base de números<select id="mBase">'+mo.join('')+'</select></label><label>Garantia mínima<select id="qGar" onchange="fillP()">'+qo.join('')+'</select></label></div><div class="row"><label>Premissa: sorteadas dentro da base<select id="pPrem"></select></label></div><p class="note">No fechamento cada jogo é uma aposta simples, e é gerada a quantidade de jogos pedida acima. Se o fechamento precisar de menos, o restante é completado com outros jogos.</p></div>';
   }
   $('filtros').innerHTML=h+$('filtros').innerHTML+c('fAtu','Atualizar resultados online antes de gerar','Baixa os concursos mais recentes. Se falhar, usa os que já estão carregados.')+c('fSim','Simular 5 modelos antes de gerar','No fechamento a simulação sempre roda. No sorteio com filtros ela escolhe entre 40 candidatos.');
   if(!C.k0){fillP();selMetodo()}
